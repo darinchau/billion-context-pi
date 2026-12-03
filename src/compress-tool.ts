@@ -34,7 +34,11 @@ function rewordSummaryCapError(error: string): string {
 const RangeSpec = Type.Object({
   startId: Type.String({ description: 'Message ref, e.g. "m00005" (from the acp tag), or a block id "b3".' }),
   endId: Type.String({ description: 'Inclusive end ref. Must be at or after startId.' }),
-  summary: Type.String({ description: `Complete technical summary replacing all content in range. Keep only essential details (conclusions, file paths, decisions, exact values, etc.). Hard cap ${MAX_SUMMARY_CHARS} chars per range — it is fixed, not overridable: if a range needs more, split it into smaller ranges instead of trimming away paths, errors or decisions.` }),
+  summary: Type.String({
+    description:
+      `Complete technical summary replacing all content in range, written by YOU in full. Keep only essential details (conclusions, file paths, decisions, exact values, etc.). Hard cap ${MAX_SUMMARY_CHARS} chars per range — it is fixed, not overridable: if a range needs more, split it into smaller ranges instead of trimming away paths, errors or decisions. ` +
+      `There is NO ~200-char limit and the tool NEVER shortens or auto-summarises your text; whatever you send is stored verbatim. A short text ending in "…" that you may see inside an OLD compress call in the history is a display stub — ACP replaces consumed calls with a ~${STUB_SUMMARY_CHARS}-char preview to save context. It is not a length limit, not a validator threshold, and not something to imitate: never copy, quote, extend or re-send a stub as your summary, and never shorten your own summary to ~${STUB_SUMMARY_CHARS} chars to "fit". Such a call is rejected and compresses nothing.`,
+  }),
   topic: Type.Optional(Type.String({ description: "Short label (3-5 words) for THIS range, e.g. 'Auth System Exploration'. Omit to use top-level topic. When compressing multiple unrelated ranges, give each its own topic for better quality." })),
 });
 
@@ -59,12 +63,15 @@ export function makeCompressTool(runtime: AcpRuntime, overrides?: ToolPromptOver
     name: "compress",
     label: "Compress",
     description:
-      "Replace older conversation ranges with detailed summaries you write. Single range: compress({ content: [{ startId, endId, summary }] }). Batch: compress({ content: [{ topic, startId, endId, summary }, ...] }) — each entry gets its own summary.",
+      "Replace older conversation ranges with detailed summaries you write. Single range: compress({ content: [{ startId, endId, summary }] }). Batch: compress({ content: [{ topic, startId, endId, summary }, ...] }) — each entry gets its own summary. " +
+      `Summaries are stored exactly as you write them, up to a fixed ${MAX_SUMMARY_CHARS} chars per range; the tool never truncates or auto-summarises them. ` +
+      `IMPORTANT: in older history you will see compress calls whose summary is only ~${STUB_SUMMARY_CHARS} chars and ends in "…". That is a DISPLAY STUB — ACP collapses already-consumed compress calls to a short preview so you stop paying context for text that is already folded into a block. The full text is in the block's summary, not in that call. It is NOT a length limit and NOT a model-side truncation. Never reuse a stub as a new summary and never trim your own summary to ~${STUB_SUMMARY_CHARS} chars: a stub-shaped summary is rejected and nothing is compressed. To reuse an earlier summary, read it with decompress first.`,
     promptSnippet: "compress({ content: [{ startId, endId, summary }] }) or batch multiple ranges",
     promptGuidelines: [
       "Each message has an acp tag with its mNNNNN ref, token size, and type. Compress ranges by their refs.",
       "Batch multiple unrelated ranges in one call — each gets its own topic and summary.",
       `Summaries are capped at ${MAX_SUMMARY_CHARS} chars per range (fixed, not overridable). Write dense, self-contained summaries that preserve file paths, signatures, errors and decisions verbatim; if a range needs more room, split it into smaller ranges rather than trimming.`,
+      `Display stubs: a compress call already in your history may show a ~${STUB_SUMMARY_CHARS}-char summary ending in "…". ACP writes that preview for consumed calls to save context — the tool did NOT truncate the model's output and there is no ${STUB_SUMMARY_CHARS}-char limit. Your summaries are stored verbatim. Never copy, extend or re-send a stub, and never pre-truncate your own summary to fit it; both are rejected with nothing compressed. Use decompress to read an earlier summary in full.`,
       "Never compress content the current step is actively using.",
     ],
     parameters: CompressParams,

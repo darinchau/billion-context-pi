@@ -4,7 +4,9 @@ import { readFile, rm } from "node:fs/promises";
 import type { CompressionBlock, CompressionState } from "acp-kernel";
 import { createAcpExtension } from "../src/index.js";
 import { blockSpanLabel, compressPanelBlocks, isCompressNoopText, isCompressSuccessText, summaryFingerprintLine } from "../src/compress-tool.js";
-import { MAX_SUMMARY_CHARS } from "../src/summary-sanitize.js";
+import { MAX_SUMMARY_CHARS, STUB_SUMMARY_CHARS } from "../src/summary-sanitize.js";
+import { defaultPrompts } from "acp-kernel";
+import { buildAcpSystemPrompt } from "../src/system-prompt.js";
 import { tmpPath } from "./tmp-path.js";
 
 // ─── helpers (mirror decompress-tool.test.ts) ──────────────────────────────
@@ -624,4 +626,41 @@ test("summary cap is fixed at MAX_SUMMARY_CHARS — a per-call override is ignor
   );
   const text = typeof out === "string" ? out : out.content?.[0]?.text ?? String(out);
   assert.ok(text.includes("▣ ACP") && !text.includes("Errors:"), `under-cap summary must be accepted: ${text}`);
+});
+
+// The 200-char "truncation" is a DISPLAY stub the kernel writes for consumed
+// compress calls (acp-kernel compactEntry/SUMMARY_STUB_CHARS), not a length
+// limit. Models kept reverse-engineering it into a wrong mental model — one
+// agent concluded "summary max 200", tried 240 chars so it would "store 202",
+// and assumed the model's structured output was being truncated. Say so up
+// front in the helptext instead of only in the after-the-fact rejection.
+test("compress helptext explains display stubs so the model does not imitate them", () => {
+  const { api } = captureApi();
+  createAcpExtension({ modelContextLimit: 200_000 })(api as any);
+  const t = api.tools.find((x: any) => x.name === "compress")!;
+  const schemaText = JSON.stringify(t.parameters);
+  const guidelines = (t.promptGuidelines ?? []).join("\n");
+
+  for (const [where, text] of [
+    ["description", t.description],
+    ["summary param", schemaText],
+    ["promptGuidelines", guidelines],
+  ] as const) {
+    assert.ok(/display stub/i.test(text), `${where} never mentions display stubs`);
+    assert.ok(/never (?:truncates|shortens|auto-summarises)/i.test(text) || /never (?:copy|imitat)/i.test(text) || /stored (?:exactly|verbatim)/i.test(text),
+      `${where} does not say summaries are stored verbatim`);
+    assert.ok(!/pass summaryMaxChars/.test(text), `${where} still advertises the removed override`);
+  }
+  // Both the real cap and the stub width must be stated, so "~200" cannot be
+  // mistaken for the limit.
+  assert.ok(t.description.includes(String(MAX_SUMMARY_CHARS)), "description omits the real cap");
+  assert.ok(schemaText.includes(String(STUB_SUMMARY_CHARS)), "summary param omits the stub width");
+  assert.ok(/decompress/.test(t.description), "description omits how to read an earlier summary in full");
+});
+
+test("system prompt explains that truncated-looking summaries are display stubs", () => {
+  const prompt = buildAcpSystemPrompt(defaultPrompts);
+  assert.ok(/DISPLAY STUBS, NOT A LIMIT/.test(prompt), "system prompt lacks the stub explanation");
+  assert.ok(/no 200-char cap/.test(prompt), "system prompt does not deny the phantom 200-char cap");
+  assert.ok(/do not shorten your own summary/i.test(prompt), "system prompt does not forbid self-truncation");
 });
